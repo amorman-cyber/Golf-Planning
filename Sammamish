@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sammamish YL Golf Tournament — Planning Tool</title>
+  <meta name="description" content="Interactive planning tool for the 1st Annual Sammamish Young Life Golf Tournament, September 14, 2026 at The Plateau Club." />
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 16px; -webkit-text-size-adjust: 100%; }
+    body { background: #f7f5f0; font-family: Georgia, 'Times New Roman', serif; color: #1a1a1a; min-height: 100vh; }
+    button { font-family: inherit; }
+    input, textarea, select { font-family: sans-serif; }
+    a { color: inherit; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f0ece4; }
+    ::-webkit-scrollbar-thumb { background: #a8d5b3; border-radius: 3px; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.2); outline: none; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #ffd54f; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+// ── Storage helpers (localStorage) ─────────────────────────────────────────
+const LS = {
+get: (key) => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : null; } catch { return null; } },
+set: (key, val) => { try { localStorage.setItem(key, JSON.stringify(val)); } catch {} },
+del: (key) => { try { localStorage.removeItem(key); } catch {} },
+};
+
+// ── Constants ──────────────────────────────────────────────────────────────
+const fmt = (n) => “$” + Math.round(n).toLocaleString(“en-US”);
+const fmtD = (n) => “$” + Number(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, “,”);
+
+const OWNERS = [
+{ id: “committee”, label: “Committee”, color: “#2563eb”, bg: “#eff6ff”, border: “#bfdbfe” },
+{ id: “justin”,    label: “Justin”,    color: “#7c3aed”, bg: “#f5f3ff”, border: “#ddd6fe” },
+{ id: “golf”,      label: “Golf Cmte”, color: “#b45309”, bg: “#fffbeb”, border: “#fde68a” },
+{ id: “”,          label: “Unassigned”,color: “#9ca3af”, bg: “#f9fafb”, border: “#e5e7eb” },
+];
+const ownerById = (id) => OWNERS.find((o) => o.id === id) || OWNERS[3];
+
+const CATS = [“Contract & Legal”,“Sponsorships”,“Sponsor Recruitment”,“Golf Operations”,“Food & Beverage”,“Ministry Program”,“Financials”,“Marketing”,“Other”];
+
+const DEADLINES = [
+{ date:“Apr 20”, label:“Contract Signed”,          status:“done”,     note:“Booking date on file with Oki Golf” },
+{ date:“May 4”,  label:“20% Deposit Paid”,         status:“done”,     note:“✓ $2,700.67 confirmed paid — booking secured” },
+{ date:“Aug 1”,  label:“Alcohol License Deadline”, status:“warn”,     note:“Special Occasion License must be filed 45 days out if donated alcohol planned” },
+{ date:“Aug 14”, label:“Final Booking Fee Due”,    status:“upcoming”, note:”$10,802.69 due; also deadline for menu selections” },
+{ date:“Aug 31”, label:“Banquet Guest Count”,      status:“upcoming”, note:“Confirm final headcount with The Plateau Club” },
+{ date:“Sep 7”,  label:“Golf Pairings Due”,        status:“upcoming”, note:“7 working days prior; pairing sheets to course” },
+{ date:“Sep 12”, label:“Deliver Banners”,          status:“upcoming”, note:“Labeled with hole # and business name” },
+{ date:“Sep 13”, label:“Final Pairings Confirmed”, status:“upcoming”, note:“Golfer list + contest witnesses due” },
+{ date:“Sep 14”, label:“🎉 Event Day”,             status:“event”,    note:“Modified Shotgun · 1:00 PM · The Plateau Club” },
+];
+
+const LUNCH_OPTIONS = [
+{ id:“grab-go”,        name:“Grab & Go Lunch”,      price:18, desc:“Specialty sausages, Tim’s Chips” },
+{ id:“box”,            name:“Box Lunch”,             price:24, desc:“Ciabatta sandwich, trail mix, cookie, pickle” },
+{ id:“trad-breakfast”, name:“Traditional Breakfast”, price:32, desc:“Scrambled eggs, bacon, potatoes, pastries” },
+];
+const DINNER_OPTIONS = [
+{ id:“american”,  name:“All American Buffet”,   price:33, desc:“Grilled chicken & burgers, salad, cookies” },
+{ id:“tuscan”,    name:“Tuscan Harvest Buffet”,  price:36, desc:“Lasagna, pesto tortellini, Caesar salad” },
+{ id:“bbq”,       name:“Plateau Highland BBQ”,   price:42, desc:“BBQ chicken & ribs, deviled egg potato salad” },
+{ id:“prime”,     name:“Prime Buffet”,           price:55, desc:“Flank steak & herb chicken, wedge salad, blondies” },
+{ id:“champions”, name:“Champions Buffet”,       price:65, desc:“Tri-tip beef & herb salmon, cheesecake” },
+];
+const SPONSOR_TIERS = [
+{ id:“title”, label:“Title Sponsor”,            price:10000, max:1,  comped:2, tag:“2 foursomes included” },
+{ id:“bwoyl”, label:’“Best Week of Your Life”’, price:5000,  max:3,  comped:1, tag:“1 foursome included” },
+{ id:“pwp”,   label:’“Party With A Purpose”’,   price:1000,  max:5,  comped:0, tag:“No foursomes included” },
+{ id:“hole”,  label:“Hole Sponsor”,             price:250,   max:18, comped:0, tag:“Sign at one hole” },
+];
+
+const DEFAULT_ACTIONS = [
+// Contract & Legal
+{ id:1,  cat:“Contract & Legal”,   owner:“committee”, done:false, custom:false, text:“Confirm contract is fully signed and on file with Oki Golf (deposit paid ✓)” },
+{ id:2,  cat:“Contract & Legal”,   owner:“committee”, done:false, custom:false, text:“Secure $1M liability insurance — name The Plateau Club as additional insured” },
+{ id:3,  cat:“Contract & Legal”,   owner:“committee”, done:false, custom:false, text:“Decide on alcohol plan: Club purchase vs. donated (if donated → Special Occasion License by Aug 1)” },
+{ id:4,  cat:“Contract & Legal”,   owner:“committee”, done:false, custom:false, text:“Explore WA Reseller Permit for tax-exempt status (currently not claimed on contract)” },
+// Sponsorships
+{ id:5,  cat:“Sponsorships”,       owner:“committee”, done:false, custom:false, text:“Set sponsor commitment deadline (recommend Aug 1) and run logo collection process” },
+{ id:6,  cat:“Sponsorships”,       owner:“committee”, done:false, custom:false, text:“Create master sponsor tracking sheet with prospect names, ask status, and payment” },
+{ id:7,  cat:“Sponsorships”,       owner:””,          done:false, custom:false, text:“Design sponsor benefits one-pager to share during outreach conversations” },
+// Sponsor Recruitment — Title
+{ id:8,  cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🏆 TITLE ($10K) · Build shortlist of 3–5 top prospects — major local businesses or key ministry donors” },
+{ id:9,  cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🏆 TITLE ($10K) · Assign one committee member as primary champion for the Title Sponsor ask” },
+{ id:10, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🏆 TITLE ($10K) · Make personal outreach — call, coffee meeting, or handwritten note to top prospect” },
+{ id:11, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🏆 TITLE ($10K) · Pitch benefits: presenting designation, 2 foursomes, 8 dinner guests, branded bag item, $8K tax-deductible” },
+{ id:12, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🏆 TITLE ($10K) · Secure commitment — collect signed registration, company logo, and payment” },
+// Sponsor Recruitment — BWOYL
+{ id:13, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⭐ BWOYL ($5K × 3) · Identify prospects for each of 3 slots — local businesses, professionals, YL supporters” },
+{ id:14, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⭐ BWOYL ($5K × 3) · Assign one committee member as lead for each of the 3 BWOYL slots” },
+{ id:15, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⭐ BWOYL ($5K × 3) · Make personal ask — 1 foursome, 4 dinner guests, 2 hole signs, $4K tax-deductible” },
+{ id:16, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⭐ BWOYL ($5K × 3) · Confirm all 3 commitments, collect logos and payments before Aug 1” },
+// Sponsor Recruitment — Party With A Purpose
+{ id:17, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🎉 PARTY WITH A PURPOSE ($1K × 5) · Build list of 10+ prospects — small businesses, real estate, professionals” },
+{ id:18, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🎉 PARTY WITH A PURPOSE ($1K × 5) · Divide outreach list among committee members (2–3 asks each)” },
+{ id:19, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🎉 PARTY WITH A PURPOSE ($1K × 5) · Pitch: logo on signage + website + communications, fully tax-deductible” },
+{ id:20, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“🎉 PARTY WITH A PURPOSE ($1K × 5) · Confirm all 5 commitments and collect logos” },
+// Sponsor Recruitment — Hole Sponsors
+{ id:21, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⛳ HOLE SPONSORS ($250 × 18) · Create list of 25+ prospects — local businesses, friends of ministry, individual donors” },
+{ id:22, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⛳ HOLE SPONSORS ($250 × 18) · Distribute outreach list across committee — batch via email, text, or social post” },
+{ id:23, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⛳ HOLE SPONSORS ($250 × 18) · Pitch: tee sign with logo, option to greet golfers, listed on website, fully tax-deductible” },
+{ id:24, cat:“Sponsor Recruitment”,owner:“committee”, done:false, custom:false, text:“⛳ HOLE SPONSORS ($250 × 18) · Confirm all 18 hole sponsors, collect logos, assign holes on course map” },
+// Golf Operations
+{ id:25, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Schedule in-person venue walk-through with Kevin Cohrs by Jul 15” },
+{ id:26, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Select on-course contests and assign to recommended holes (HIO, CTP, Longest Drive)” },
+{ id:27, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Determine if hole-in-one insurance is needed and procure” },
+{ id:28, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Manage golfer registration, pairings, and day-of check-in” },
+{ id:29, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Communicate dress code to all registrants (collars, no denim, soft spikes)” },
+{ id:30, cat:“Golf Operations”,    owner:“golf”,      done:false, custom:false, text:“Coordinate sponsor signage placement and hole assignments” },
+// Food & Beverage
+{ id:31, cat:“Food & Beverage”,    owner:“golf”,      done:false, custom:false, text:“Select and lock lunch menu with Plateau Club (deadline Aug 14)” },
+{ id:32, cat:“Food & Beverage”,    owner:“committee”, done:false, custom:false, text:“Select and lock dinner menu with Plateau Club (deadline Aug 14)” },
+{ id:33, cat:“Food & Beverage”,    owner:“golf”,      done:false, custom:false, text:“Finalize swag/tee gift budget and sourcing (Oki Golf Pop-Up Shop vs. independent)” },
+// Ministry Program
+{ id:34, cat:“Ministry Program”,   owner:“justin”,    done:false, custom:false, text:“Identify Young Life staff speaker for dinner program” },
+{ id:35, cat:“Ministry Program”,   owner:“justin”,    done:false, custom:false, text:“Prepare student story for the evening (written or in-person)” },
+{ id:36, cat:“Ministry Program”,   owner:“justin”,    done:false, custom:false, text:“Design fundraising ask format for dinner (pledge cards, giving moment, etc.)” },
+{ id:37, cat:“Ministry Program”,   owner:“justin”,    done:false, custom:false, text:“Provide YL ministry talking points for committee to use in sponsor conversations” },
+// Financials
+{ id:38, cat:“Financials”,         owner:“committee”, done:false, custom:false, text:“Agree on net revenue goal and fund allocation (area, camperships, etc.)” },
+{ id:39, cat:“Financials”,         owner:“committee”, done:false, custom:false, text:“Track sponsor commitments and payments against budget” },
+{ id:40, cat:“Financials”,         owner:“committee”, done:false, custom:false, text:“Handle post-event financial reconciliation with Oki Golf” },
+// Marketing
+{ id:41, cat:“Marketing”,          owner:””,          done:false, custom:false, text:“Drive golfer registration — outreach to personal networks, churches, businesses” },
+{ id:42, cat:“Marketing”,          owner:“justin”,    done:false, custom:false, text:“Promote dinner-only tickets ($50) to YL supporters and non-golfers” },
+{ id:43, cat:“Marketing”,          owner:””,          done:false, custom:false, text:“Manage event communications and social media presence” },
+];
+
+const DEFAULT_STATE = {
+sponsors: { title:0, bwoyl:0, pwp:0, hole:0 },
+payingFoursomes: 10,
+dinnerOnly: 0,
+swagPerPerson: 100,
+revenueGoal: 20000,
+lunchId: “grab-go”,
+dinnerId: “prime”,
+actions: DEFAULT_ACTIONS,
+};
+
+function calcFin(s, lp, dp) {
+const cg = ((s.sponsors.title*2)+(s.sponsors.bwoyl*1))*4;
+const tg = Math.min(60, cg + s.payingFoursomes*4);
+const td = tg + s.dinnerOnly;
+const sr = s.sponsors.title*10000+s.sponsors.bwoyl*5000+s.sponsors.pwp*1000+s.sponsors.hole*250;
+const gr = s.payingFoursomes*1000;
+const dr = s.dinnerOnly*50;
+const tv = sr+gr+dr;
+const ge = Math.max(9900,tg*165);
+const le = tg*lp; const de = td*dp;
+const fs = le+de; const sc = fs*0.22;
+const gt = ge*0.103; const ft = (fs+sc)*0.103;
+const sw = tg*s.swagPerPerson;
+const te = ge+le+de+sc+gt+ft+sw;
+return { tg, cg, pg:s.payingFoursomes*4, td, sr, gr, dr, tv, ge, le, de, sc, gt, ft, sw, te, net:tv-te, be:Math.max(0,te-gr-dr) };
+}
+
+function genSummary(state, name, lo, do_, fin) {
+const d = new Date().toLocaleDateString(“en-US”,{month:“long”,day:“numeric”,year:“numeric”});
+const lines = [
+`SAMMAMISH YOUNG LIFE GOLF TOURNAMENT`,
+`Decision Summary: "${name}"`,`Saved: ${d}`,`${"─".repeat(50)}`,`, ]; ["committee","justin","golf",""].forEach(oid=>{ const tasks=state.actions.filter(a=>a.owner===oid); if(!tasks.length) return; const labels={committee:"COMMITTEE",justin:"JUSTIN",golf:"GOLF COMMITTEE","":"UNASSIGNED"}; lines.push(`${labels[oid]} (${tasks.length} tasks)`); tasks.forEach(t=>lines.push(`  ${t.done?"✓":"○"} ${t.text}`)); lines.push(`);
+});
+lines.push(`${"─".repeat(50)}`);
+lines.push(`P&L SNAPSHOT`);
+lines.push(`  Lunch: ${lo.name} ($${lo.price}/pp)`);
+lines.push(`  Dinner: ${do_.name} ($${do_.price}/pp)`);
+lines.push(`  Swag: $${state.swagPerPerson}/person`);
+lines.push(`  Sponsors: Title×${state.sponsors.title}, BWOYL×${state.sponsors.bwoyl}, PwP×${state.sponsors.pwp}, Hole×${state.sponsors.hole}`);
+lines.push(`  Gross Revenue: ${fmt(fin.tv)}`);
+lines.push(`  Total Expenses: ${fmt(fin.te)}`);
+lines.push(`  Net Revenue: ${fmt(fin.net)}`);
+lines.push(`  Revenue Goal: ${fmt(state.revenueGoal)}`);
+return lines.join(”\n”);
+}
+
+// ── App ────────────────────────────────────────────────────────────────────
+function App() {
+const [tab, setTab] = useState(“tasks”);
+const [state, setState] = useState(() => {
+const saved = LS.get(“ylgolf-state”);
+return saved ? { …DEFAULT_STATE, …saved } : DEFAULT_STATE;
+});
+const [taskView, setTaskView] = useState(“byOwner”);
+const [filterOwner, setFilterOwner] = useState(“all”);
+const [snapshots, setSnapshots] = useState(() => LS.get(“ylgolf-snaps”) || []);
+const [showSaveModal, setShowSaveModal] = useState(false);
+const [showAddModal, setShowAddModal] = useState(false);
+const [snapName, setSnapName] = useState(””);
+const [saveStatus, setSaveStatus] = useState(null);
+const [viewingSnap, setViewingSnap] = useState(null);
+const [copyStatus, setCopyStatus] = useState(null);
+const [newTask, setNewTask] = useState({ text:””, cat:“Sponsorships”, owner:“committee” });
+
+const update = (patch) => {
+setState(prev => {
+const next = { …prev, …patch };
+LS.set(“ylgolf-state”, next);
+return next;
+});
+};
+
+const addTask = () => {
+if (!newTask.text.trim()) return;
+const id = Date.now();
+const task = { id, text:newTask.text.trim(), cat:newTask.cat, owner:newTask.owner, done:false, custom:true };
+update({ actions:[…state.actions, task] });
+setNewTask(p=>({…p, text:””}));
+setShowAddModal(false);
+};
+
+const deleteTask = (id) => update({ actions:state.actions.filter(a=>a.id!==id) });
+
+const saveSnapshot = () => {
+if (!snapName.trim()) return;
+setSaveStatus(“saving”);
+const id = `snap-${Date.now()}`;
+const meta = { id, name:snapName.trim(), savedAt:new Date().toISOString() };
+LS.set(`ylgolf-${id}`, state);
+const newList = [meta, …snapshots];
+LS.set(“ylgolf-snaps”, newList);
+setSnapshots(newList);
+setSaveStatus(“saved”);
+setTimeout(()=>{ setShowSaveModal(false); setSnapName(””); setSaveStatus(null); }, 1200);
+};
+
+const loadSnapshot = (meta) => {
+const data = LS.get(`ylgolf-${meta.id}`);
+if (data) setViewingSnap({ meta, data });
+};
+
+const restoreSnapshot = () => {
+if (!viewingSnap) return;
+const next = { …DEFAULT_STATE, …viewingSnap.data };
+setState(next); LS.set(“ylgolf-state”, next);
+setViewingSnap(null); setTab(“tasks”);
+};
+
+const deleteSnapshot = (id) => {
+LS.del(`ylgolf-${id}`);
+const newList = snapshots.filter(s=>s.id!==id);
+LS.set(“ylgolf-snaps”, newList);
+setSnapshots(newList);
+if (viewingSnap?.meta?.id===id) setViewingSnap(null);
+};
+
+const copyToClipboard = (text) => {
+navigator.clipboard.writeText(text).then(()=>{ setCopyStatus(“copied”); setTimeout(()=>setCopyStatus(null),2000); }).catch(()=>setCopyStatus(“error”));
+};
+
+const lo = LUNCH_OPTIONS.find(o=>o.id===state.lunchId)||LUNCH_OPTIONS[0];
+const do_ = DINNER_OPTIONS.find(o=>o.id===state.dinnerId)||DINNER_OPTIONS[3];
+const fin = calcFin(state, lo.price, do_.price);
+const unassigned = state.actions.filter(a=>a.owner===””).length;
+const completed = state.actions.filter(a=>a.done).length;
+const visible = filterOwner===“all” ? state.actions : state.actions.filter(a=>a.owner===filterOwner);
+
+const TABS = [
+{id:“tasks”,     label:“🗂 Tasks”},
+{id:“snapshots”, label:`💾 Saved${snapshots.length?` (${snapshots.length})`:""}`},
+{id:“financials”,label:“💰 P&L”},
+{id:“deadlines”, label:“⏰ Deadlines”},
+{id:“menu”,      label:“Menu”},
+{id:“venue”,     label:“Venue”},
+{id:“overview”,  label:“Overview”},
+];
+
+// Snapshot detail view
+if (viewingSnap) {
+const sd = {…DEFAULT_STATE,…viewingSnap.data};
+const sl = LUNCH_OPTIONS.find(o=>o.id===sd.lunchId)||LUNCH_OPTIONS[0];
+const sd2 = DINNER_OPTIONS.find(o=>o.id===sd.dinnerId)||DINNER_OPTIONS[3];
+const sf = calcFin(sd,sl.price,sd2.price);
+const summary = genSummary(sd,viewingSnap.meta.name,sl,sd2,sf);
+const savedDate = new Date(viewingSnap.meta.savedAt).toLocaleString(“en-US”,{month:“short”,day:“numeric”,year:“numeric”,hour:“numeric”,minute:“2-digit”});
+return (
+<div style={{fontFamily:“Georgia,serif”,background:”#f7f5f0”,minHeight:“100vh”}}>
+<div style={{background:”#1a5c2a”,padding:“16px 14px”,display:“flex”,alignItems:“center”,gap:“10px”}}>
+<button onClick={()=>setViewingSnap(null)} style={{background:“rgba(255,255,255,0.15)”,border:“none”,borderRadius:“6px”,padding:“6px 11px”,color:”#fff”,fontFamily:“sans-serif”,fontSize:“12px”,cursor:“pointer”}}>← Back</button>
+<div><div style={{color:”#fff”,fontWeight:700,fontSize:“15px”}}>{viewingSnap.meta.name}</div><div style={{color:“rgba(255,255,255,0.55)”,fontFamily:“sans-serif”,fontSize:“11px”}}>Saved {savedDate}</div></div>
+</div>
+<div style={{maxWidth:“840px”,margin:“0 auto”,padding:“16px 14px 48px”}}>
+{[“committee”,“justin”,“golf”,””].map(oid=>{
+const tasks=sd.actions.filter(a=>a.owner===oid); if(!tasks.length) return null;
+const owner=ownerById(oid);
+return <div key={oid} style={{marginBottom:“14px”}}>
+<div style={{fontFamily:“sans-serif”,fontWeight:700,fontSize:“11px”,color:owner.color,textTransform:“uppercase”,letterSpacing:“0.5px”,marginBottom:“6px”}}>{owner.label} — {tasks.filter(t=>t.done).length}/{tasks.length} done</div>
+<div style={{background:”#fff”,border:`1.5px solid ${owner.border}`,borderRadius:“9px”,overflow:“hidden”}}>
+{tasks.map((t,i)=><div key={t.id} style={{padding:“8px 11px”,borderBottom:i<tasks.length-1?“1px solid #f0ece4”:“none”,display:“flex”,gap:“8px”}}>
+<span style={{fontFamily:“sans-serif”,fontSize:“12px”,color:t.done?”#1a5c2a”:”#ccc”,flexShrink:0}}>{t.done?“✓”:“○”}</span>
+<span style={{fontFamily:“sans-serif”,fontSize:“12px”,color:t.done?”#888”:”#222”,textDecoration:t.done?“line-through”:“none”,lineHeight:1.4}}>{t.text}</span>
+</div>)}
+</div>
+</div>;
+})}
+<div style={{background:”#fff”,border:“1px solid #e0dbd0”,borderRadius:“9px”,padding:“12px 14px”,marginBottom:“12px”}}>
+<div style={{fontFamily:“sans-serif”,fontWeight:700,fontSize:“12px”,marginBottom:“8px”}}>P&L at Time of Save</div>
+{[[“Lunch”,`${sl.name} ($${sl.price}/pp)`],[“Dinner”,`${sd2.name} ($${sd2.price}/pp)`],[“Gross Revenue”,fmt(sf.tv)],[“Total Expenses”,fmt(sf.te)],[“Net Revenue”,fmt(sf.net)]].map(([l,v])=>(
+<div key={l} style={{display:“flex”,justifyContent:“space-between”,padding:“5px 0”,borderBottom:“1px solid #f5f0e8”,fontFamily:“sans-serif”,fontSize:“12px”}}>
+<span style={{color:”#888”}}>{l}</span><span style={{fontWeight:600}}>{v}</span>
+</div>
+))}
+</div>
+<div style={{display:“flex”,gap:“8px”,flexWrap:“wrap”}}>
+<button onClick={()=>copyToClipboard(summary)} style={{flex:1,background:”#1a5c2a”,border:“none”,borderRadius:“7px”,padding:“10px”,color:”#fff”,fontFamily:“sans-serif”,fontSize:“12px”,fontWeight:700,cursor:“pointer”}}>{copyStatus===“copied”?“✓ Copied!”:“📋 Copy Text Summary”}</button>
+<button onClick={restoreSnapshot} style={{flex:1,background:”#eff6ff”,border:“1.5px solid #bfdbfe”,borderRadius:“7px”,padding:“10px”,color:”#2563eb”,fontFamily:“sans-serif”,fontSize:“12px”,fontWeight:700,cursor:“pointer”}}>↩ Restore</button>
+<button onClick={()=>deleteSnapshot(viewingSnap.meta.id)} style={{background:“none”,border:“1px solid #fecaca”,borderRadius:“7px”,padding:“10px 12px”,color:”#c0392b”,fontFamily:“sans-serif”,fontSize:“12px”,cursor:“pointer”}}>🗑</button>
+</div>
+</div>
+</div>
+);
+}
+
+return (
+<div style={{fontFamily:“Georgia,serif”,background:”#f7f5f0”,minHeight:“100vh”}}>
+
+```
+  {/* Save Modal */}
+  {showSaveModal && <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:100,display:"flex",alignItems:"center",justifyContent:"center",padding:"16px"}}>
+    <div style={{background:"#fff",borderRadius:"14px",padding:"22px 18px",width:"100%",maxWidth:"360px",boxShadow:"0 20px 60px rgba(0,0,0,0.2)"}}>
+      <div style={{fontWeight:700,fontSize:"17px",color:"#0d3d1f",marginBottom:"4px"}}>Save Decisions</div>
+      <div style={{fontFamily:"sans-serif",fontSize:"12px",color:"#999",marginBottom:"13px"}}>Name this snapshot to capture current assignments and P&L</div>
+      <input autoFocus value={snapName} onChange={e=>setSnapName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&saveSnapshot()} placeholder="e.g. May 11 Planning Meeting"
+        style={{width:"100%",border:"1.5px solid #a8d5b3",borderRadius:"7px",padding:"9px 11px",fontFamily:"sans-serif",fontSize:"13px",outline:"none",marginBottom:"9px"}} />
+      <div style={{display:"flex",flexWrap:"wrap",gap:"5px",marginBottom:"13px"}}>
+        {["May 11 Planning Meeting","Initial Draft","Post-Meeting Final","Revised"].map(n=>(
+          <button key={n} onClick={()=>setSnapName(n)} style={{background:"#f0f9f3",border:"1px solid #a8d5b3",borderRadius:"5px",padding:"4px 8px",fontFamily:"sans-serif",fontSize:"11px",color:"#1a5c2a",cursor:"pointer"}}>{n}</button>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:"7px"}}>
+        <button onClick={()=>{setShowSaveModal(false);setSnapName("");setSaveStatus(null);}} style={{flex:1,background:"#f5f5f5",border:"none",borderRadius:"7px",padding:"10px",fontFamily:"sans-serif",fontSize:"12px",cursor:"pointer",color:"#666"}}>Cancel</button>
+        <button onClick={saveSnapshot} disabled={!snapName.trim()||saveStatus==="saving"}
+          style={{flex:2,background:"#1a5c2a",border:"none",borderRadius:"7px",padding:"10px",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,color:"#fff",cursor:"pointer",opacity:snapName.trim()?1:0.5}}>
+          {saveStatus==="saving"?"Saving…":saveStatus==="saved"?"✓ Saved!":"Save Snapshot"}
+        </button>
+      </div>
+    </div>
+  </div>}
+
+  {/* Add Task Modal */}
+  {showAddModal && <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:100,display:"flex",alignItems:"center",justifyContent:"center",padding:"16px"}}>
+    <div style={{background:"#fff",borderRadius:"14px",padding:"22px 18px",width:"100%",maxWidth:"400px",boxShadow:"0 20px 60px rgba(0,0,0,0.2)"}}>
+      <div style={{fontWeight:700,fontSize:"17px",color:"#0d3d1f",marginBottom:"4px"}}>Add Task</div>
+      <div style={{fontFamily:"sans-serif",fontSize:"12px",color:"#999",marginBottom:"13px"}}>Custom tasks are marked ✦ and can be deleted</div>
+      <div style={{fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,color:"#777",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:"4px"}}>Task Description</div>
+      <textarea autoFocus value={newTask.text} onChange={e=>setNewTask(p=>({...p,text:e.target.value}))} placeholder="Describe the task…" rows={3}
+        style={{width:"100%",border:"1.5px solid #e0dbd0",borderRadius:"7px",padding:"9px 11px",fontFamily:"sans-serif",fontSize:"13px",outline:"none",marginBottom:"11px",resize:"vertical"}} />
+      <div style={{fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,color:"#777",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:"4px"}}>Category</div>
+      <select value={newTask.cat} onChange={e=>setNewTask(p=>({...p,cat:e.target.value}))}
+        style={{width:"100%",border:"1.5px solid #e0dbd0",borderRadius:"7px",padding:"8px 10px",fontFamily:"sans-serif",fontSize:"13px",outline:"none",marginBottom:"11px",background:"#fff"}}>
+        {CATS.map(c=><option key={c} value={c}>{c}</option>)}
+      </select>
+      <div style={{fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,color:"#777",textTransform:"uppercase",letterSpacing:"0.5px",marginBottom:"6px"}}>Assign To</div>
+      <div style={{display:"flex",gap:"6px",marginBottom:"15px"}}>
+        {[...OWNERS.filter(o=>o.id),{id:"",label:"None",color:"#9ca3af",bg:"#f9fafb",border:"#e5e7eb"}].map(o=>(
+          <button key={o.id} onClick={()=>setNewTask(p=>({...p,owner:o.id}))}
+            style={{flex:1,padding:"7px 4px",borderRadius:"7px",border:`1.5px solid ${newTask.owner===o.id?o.color:o.border}`,background:newTask.owner===o.id?o.bg:"#fff",fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,color:o.color,cursor:"pointer"}}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <div style={{display:"flex",gap:"7px"}}>
+        <button onClick={()=>{setShowAddModal(false);setNewTask({text:"",cat:"Sponsorships",owner:"committee"});}} style={{flex:1,background:"#f5f5f5",border:"none",borderRadius:"7px",padding:"10px",fontFamily:"sans-serif",fontSize:"12px",cursor:"pointer",color:"#666"}}>Cancel</button>
+        <button onClick={addTask} disabled={!newTask.text.trim()} style={{flex:2,background:"#1a5c2a",border:"none",borderRadius:"7px",padding:"10px",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,color:"#fff",cursor:"pointer",opacity:newTask.text.trim()?1:0.5}}>+ Add Task</button>
+      </div>
+    </div>
+  </div>}
+
+  {/* Header */}
+  <div style={{background:"linear-gradient(135deg,#0d3d1f 0%,#1a5c2a 60%,#2d7a40 100%)",padding:"24px 14px 18px",position:"relative",overflow:"hidden"}}>
+    <div style={{position:"absolute",top:0,right:0,width:"220px",height:"220px",background:"radial-gradient(circle,rgba(255,255,255,0.05) 0%,transparent 70%)",transform:"translate(30%,-30%)"}} />
+    <div style={{position:"relative",maxWidth:"840px",margin:"0 auto"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"8px"}}>
+        <div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:"5px",marginBottom:"9px"}}>
+            <Pill bg="rgba(255,255,255,0.12)" color="rgba(255,255,255,0.85)" text="Planning Tool" />
+            <Pill bg="rgba(100,220,130,0.2)" color="#86efac" text="✓ Deposit Paid" />
+            {unassigned>0&&<Pill bg="rgba(255,160,0,0.25)" color="#ffd54f" text={`${unassigned} unassigned`} />}
+          </div>
+          <h1 style={{margin:"0 0 2px",fontSize:"clamp(15px,3.5vw,24px)",fontWeight:700,color:"#fff",lineHeight:1.2}}>Sammamish YL Golf Tournament</h1>
+          <p style={{margin:0,fontSize:"12px",color:"rgba(255,255,255,0.65)",fontStyle:"italic"}}>Sep 14, 2026 · The Plateau Club · 1:00 PM</p>
+        </div>
+        <button onClick={()=>setShowSaveModal(true)} style={{flexShrink:0,background:"rgba(255,255,255,0.15)",border:"1.5px solid rgba(255,255,255,0.3)",borderRadius:"7px",padding:"7px 11px",color:"#fff",fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,cursor:"pointer"}}>💾 Save</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:"5px",marginTop:"12px"}}>
+        {[{v:fmt(fin.tv),l:"Revenue"},{v:fmt(fin.te),l:"Expenses"},{v:fmt(Math.abs(fin.net)),l:fin.net>=0?"Net":"Deficit",neg:fin.net<0},{v:`${completed}/${state.actions.length}`,l:"Tasks Done"}].map(s=>(
+          <div key={s.l} style={{background:"rgba(255,255,255,0.1)",borderRadius:"6px",padding:"7px 8px",textAlign:"center"}}>
+            <div style={{fontSize:"14px",fontWeight:700,color:s.neg?"#f87171":"#fff"}}>{s.v}</div>
+            <div style={{fontFamily:"sans-serif",fontSize:"9px",color:"rgba(255,255,255,0.55)",marginTop:"1px"}}>{s.l}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+
+  {/* Nav */}
+  <div style={{background:"#fff",borderBottom:"1px solid #e0dbd0",position:"sticky",top:0,zIndex:10,overflowX:"auto"}}>
+    <div style={{maxWidth:"840px",margin:"0 auto",display:"flex"}}>
+      {TABS.map(t=>(
+        <button key={t.id} onClick={()=>setTab(t.id)} style={{background:"none",border:"none",cursor:"pointer",padding:"11px 12px",fontFamily:"sans-serif",fontSize:"11.5px",fontWeight:tab===t.id?700:400,color:tab===t.id?"#1a5c2a":"#666",borderBottom:tab===t.id?"3px solid #1a5c2a":"3px solid transparent",whiteSpace:"nowrap"}}>{t.label}</button>
+      ))}
+    </div>
+  </div>
+
+  <div style={{maxWidth:"840px",margin:"0 auto",padding:"16px 12px 48px"}}>
+
+    {/* TASKS */}
+    {tab==="tasks" && <div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"12px",flexWrap:"wrap",gap:"7px"}}>
+        <div>
+          <h2 style={{margin:"0 0 2px",fontSize:"18px",fontWeight:700,color:"#0d3d1f"}}>Tasks & Ownership</h2>
+          <p style={{margin:0,fontFamily:"sans-serif",fontSize:"11px",color:"#aaa",fontStyle:"italic"}}>Tap owner pill to reassign · ✦ = custom task</p>
+        </div>
+        <div style={{display:"flex",gap:"6px"}}>
+          <button onClick={()=>setShowAddModal(true)} style={{background:"#1a5c2a",border:"none",borderRadius:"7px",padding:"8px 12px",color:"#fff",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,cursor:"pointer"}}>+ Add Task</button>
+          <button onClick={()=>setShowSaveModal(true)} style={{background:"#fff",border:"1px solid #a8d5b3",borderRadius:"7px",padding:"8px 10px",color:"#1a5c2a",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,cursor:"pointer"}}>💾 Save</button>
+        </div>
+      </div>
+
+      {/* Owner cards — clickable to filter */}
+      <div style={{display:"flex",flexWrap:"wrap",gap:"6px",marginBottom:"10px"}}>
+        {OWNERS.filter(o=>o.id).map(o=>{
+          const count=state.actions.filter(a=>a.owner===o.id).length;
+          const done=state.actions.filter(a=>a.owner===o.id&&a.done).length;
+          const active=filterOwner===o.id;
+          return <button key={o.id} onClick={()=>setFilterOwner(active?"all":o.id)}
+            style={{background:active?o.bg:"#fff",border:`1.5px solid ${active?o.color:o.border}`,borderRadius:"8px",padding:"8px 10px",flex:1,minWidth:"82px",textAlign:"left",cursor:"pointer"}}>
+            <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:o.color}}>{o.label}{active&&" ✕"}</div>
+            <div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#bbb",marginTop:"1px"}}>{count} · {done} done</div>
+            <div style={{marginTop:"5px",background:"rgba(0,0,0,0.06)",borderRadius:"999px",height:"3px",overflow:"hidden"}}>
+              <div style={{height:"100%",width:count?`${done/count*100}%`:"0%",background:o.color,borderRadius:"999px"}} />
+            </div>
+          </button>;
+        })}
+        {unassigned>0&&<button onClick={()=>setFilterOwner(filterOwner===""?"all":"")}
+          style={{background:filterOwner===""?"#f3f4f6":"#fff",border:`1.5px solid ${filterOwner===""?"#9ca3af":"#e5e7eb"}`,borderRadius:"8px",padding:"8px 10px",flex:1,minWidth:"72px",textAlign:"left",cursor:"pointer"}}>
+          <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:"#9ca3af"}}>Unassigned{filterOwner===""&&" ✕"}</div>
+          <div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#ccc",marginTop:"1px"}}>{unassigned} tasks</div>
+        </button>}
+      </div>
+
+      {filterOwner!=="all"&&<div style={{background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:"6px",padding:"6px 10px",marginBottom:"9px",fontFamily:"sans-serif",fontSize:"12px",color:"#2563eb",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <span>Showing: <strong>{ownerById(filterOwner).label}</strong> ({visible.length} tasks)</span>
+        <button onClick={()=>setFilterOwner("all")} style={{background:"none",border:"none",color:"#2563eb",fontFamily:"sans-serif",fontSize:"12px",cursor:"pointer",fontWeight:700}}>Show all</button>
+      </div>}
+
+      <div style={{display:"flex",gap:"5px",marginBottom:"10px"}}>
+        {[["byOwner","By Owner"],["byCategory","By Category"]].map(([v,l])=>(
+          <button key={v} onClick={()=>setTaskView(v)} style={{fontFamily:"sans-serif",fontSize:"11px",padding:"5px 10px",borderRadius:"5px",cursor:"pointer",background:taskView===v?"#1a5c2a":"#fff",color:taskView===v?"#fff":"#666",border:`1px solid ${taskView===v?"#1a5c2a":"#ccc"}`}}>{l}</button>
+        ))}
+      </div>
+
+      {taskView==="byOwner" ? (
+        ["committee","justin","golf",""].map(oid=>{
+          const owner=ownerById(oid);
+          const items=visible.filter(a=>a.owner===oid);
+          if(!items.length) return null;
+          return <div key={oid||"unassigned"} style={{marginBottom:"13px"}}>
+            <div style={{display:"flex",alignItems:"center",gap:"6px",marginBottom:"5px"}}>
+              <div style={{width:"8px",height:"8px",borderRadius:"50%",background:owner.color}} />
+              <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:owner.color}}>{owner.label}</div>
+              <div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#ccc"}}>{items.filter(a=>a.done).length}/{items.length}</div>
+            </div>
+            <div style={{background:"#fff",border:`1.5px solid ${owner.border||"#e5e7eb"}`,borderRadius:"9px",overflow:"hidden"}}>
+              {items.map((item,idx)=><TaskRow key={item.id} item={item} last={idx===items.length-1}
+                onChange={p=>update({actions:state.actions.map(a=>a.id===item.id?{...a,...p}:a)})}
+                onDelete={item.custom?()=>deleteTask(item.id):null} />)}
+            </div>
+          </div>;
+        })
+      ) : (
+        [...new Set(visible.map(a=>a.cat))].map(cat=>{
+          const items=visible.filter(a=>a.cat===cat);
+          return <div key={cat} style={{marginBottom:"13px"}}>
+            <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:"#777",textTransform:"uppercase",letterSpacing:"0.6px",marginBottom:"5px"}}>{cat} · {items.filter(a=>a.done).length}/{items.length}</div>
+            <div style={{background:"#fff",border:"1px solid #e0dbd0",borderRadius:"9px",overflow:"hidden"}}>
+              {items.map((item,idx)=><TaskRow key={item.id} item={item} last={idx===items.length-1}
+                onChange={p=>update({actions:state.actions.map(a=>a.id===item.id?{...a,...p}:a)})}
+                onDelete={item.custom?()=>deleteTask(item.id):null} />)}
+            </div>
+          </div>;
+        })
+      )}
+
+      <div style={{display:"flex",gap:"6px",marginTop:"8px",flexWrap:"wrap"}}>
+        <button onClick={()=>setShowAddModal(true)} style={{background:"#f0f9f3",border:"1px solid #a8d5b3",borderRadius:"6px",padding:"6px 11px",fontFamily:"sans-serif",fontSize:"11px",color:"#1a5c2a",fontWeight:700,cursor:"pointer"}}>+ Add Task</button>
+        <button onClick={()=>update({actions:state.actions.map(a=>({...a,done:false}))})} style={{background:"none",border:"1px solid #ddd",borderRadius:"6px",padding:"6px 10px",fontFamily:"sans-serif",fontSize:"11px",color:"#aaa",cursor:"pointer"}}>Clear checkboxes</button>
+        <button onClick={()=>update({actions:DEFAULT_ACTIONS})} style={{background:"none",border:"1px solid #ddd",borderRadius:"6px",padding:"6px 10px",fontFamily:"sans-serif",fontSize:"11px",color:"#aaa",cursor:"pointer"}}>Reset to defaults</button>
+      </div>
+    </div>}
+
+    {/* SNAPSHOTS */}
+    {tab==="snapshots" && <div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"13px",flexWrap:"wrap",gap:"7px"}}>
+        <div><h2 style={{margin:"0 0 2px",fontSize:"18px",fontWeight:700,color:"#0d3d1f"}}>Saved Snapshots</h2><p style={{margin:0,fontFamily:"sans-serif",fontSize:"11px",color:"#aaa",fontStyle:"italic"}}>View, restore, or export past decision states</p></div>
+        <button onClick={()=>setShowSaveModal(true)} style={{background:"#1a5c2a",border:"none",borderRadius:"7px",padding:"8px 12px",color:"#fff",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,cursor:"pointer"}}>+ Save Current</button>
+      </div>
+      {snapshots.length===0 ? (
+        <div style={{background:"#fff",border:"2px dashed #e0dbd0",borderRadius:"11px",padding:"36px 18px",textAlign:"center"}}>
+          <div style={{fontSize:"28px",marginBottom:"8px"}}>💾</div>
+          <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"14px",color:"#666",marginBottom:"5px"}}>No snapshots yet</div>
+          <div style={{fontFamily:"sans-serif",fontSize:"12px",color:"#bbb",marginBottom:"13px"}}>Save named snapshots to capture decisions at any point</div>
+          <button onClick={()=>setShowSaveModal(true)} style={{background:"#1a5c2a",border:"none",borderRadius:"7px",padding:"9px 18px",color:"#fff",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,cursor:"pointer"}}>Save First Snapshot</button>
+        </div>
+      ) : (
+        <div style={{display:"grid",gap:"8px"}}>
+          {snapshots.map(snap=>{
+            const d=new Date(snap.savedAt);
+            return <div key={snap.id} style={{background:"#fff",border:"1px solid #e0dbd0",borderRadius:"9px",padding:"11px 13px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"7px"}}>
+              <div><div style={{fontWeight:700,fontSize:"14px",color:"#0d3d1f"}}>{snap.name}</div><div style={{fontFamily:"sans-serif",fontSize:"11px",color:"#bbb",marginTop:"1px"}}>{d.toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"})} at {d.toLocaleTimeString("en-US",{hour:"numeric",minute:"2-digit"})}</div></div>
+              <div style={{display:"flex",gap:"6px"}}>
+                <button onClick={()=>loadSnapshot(snap)} style={{background:"#f0f9f3",border:"1px solid #a8d5b3",borderRadius:"6px",padding:"6px 10px",fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,color:"#1a5c2a",cursor:"pointer"}}>View →</button>
+                <button onClick={()=>deleteSnapshot(snap.id)} style={{background:"none",border:"1px solid #fecaca",borderRadius:"6px",padding:"6px 8px",fontFamily:"sans-serif",fontSize:"11px",color:"#c0392b",cursor:"pointer"}}>🗑</button>
+              </div>
+            </div>;
+          })}
+        </div>
+      )}
+      <div style={{marginTop:"16px",background:"#f7f5f0",border:"1px solid #e0dbd0",borderRadius:"9px",padding:"12px 13px"}}>
+        <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"12px",color:"#555",marginBottom:"5px"}}>Copy Current State as Text</div>
+        <div style={{fontFamily:"sans-serif",fontSize:"11px",color:"#aaa",marginBottom:"8px"}}>Paste into email, Slack, or Notes to share with the team</div>
+        <button onClick={()=>copyToClipboard(genSummary(state,"Current State",lo,do_,fin))}
+          style={{background:"#1a5c2a",border:"none",borderRadius:"6px",padding:"8px 13px",color:"#fff",fontFamily:"sans-serif",fontSize:"11px",fontWeight:700,cursor:"pointer"}}>
+          {copyStatus==="copied"?"✓ Copied!":"📋 Copy Current State"}
+        </button>
+      </div>
+    </div>}
+
+    {/* P&L */}
+    {tab==="financials" && <div>
+      <SH title="Live P&L Builder" sub="Adjust inputs — totals update instantly · saved automatically" />
+      <div style={{background:"#0d3d1f",borderRadius:"10px",padding:"13px 15px",marginBottom:"11px"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"6px"}}>
+          <div style={{color:"#ffd54f",fontFamily:"sans-serif",fontWeight:700,fontSize:"10px",letterSpacing:"1px",textTransform:"uppercase"}}>Net Revenue Goal</div>
+          <div style={{fontSize:"20px",fontWeight:700,color:"#ffd54f"}}>{fmt(state.revenueGoal)}</div>
+        </div>
+        <input type="range" min={5000} max={60000} step={1000} value={state.revenueGoal} onChange={e=>update({revenueGoal:Number(e.target.value)})} style={{width:"100%",marginTop:"8px"}} />
+        <div style={{marginTop:"7px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontFamily:"sans-serif",fontSize:"10px",color:"rgba(255,255,255,0.45)",marginBottom:"2px"}}><span>Progress</span><span style={{color:fin.net>=state.revenueGoal?"#86efac":"#ffd54f"}}>{Math.round(Math.max(0,fin.net/state.revenueGoal)*100)}%</span></div>
+          <div style={{background:"rgba(255,255,255,0.14)",borderRadius:"999px",height:"6px",overflow:"hidden"}}><div style={{height:"100%",width:`${Math.min(100,Math.max(0,fin.net/state.revenueGoal*100))}%`,background:fin.net>=state.revenueGoal?"#86efac":"#ffd54f",borderRadius:"999px",transition:"width 0.3s"}} /></div>
+        </div>
+      </div>
+      <div style={{background:"#fff",border:"1px solid #e0dbd0",borderRadius:"9px",padding:"10px 12px",marginBottom:"11px",display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:"6px",textAlign:"center"}}>
+        {[{v:fmt(fin.tv),l:"Revenue",c:"#1a5c2a"},{v:fmt(fin.te),l:"Expenses",c:"#c0392b"},{v:fmt(Math.abs(fin.net)),l:fin.net>=0?"Net Revenue":"Deficit",c:fin.net>=0?"#1a5c2a":"#c0392b"}].map(s=>(
+          <div key={s.l}><div style={{fontWeight:700,fontSize:"16px",color:s.c}}>{s.v}</div><div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#999",marginTop:"1px"}}>{s.l}</div></div>
+        ))}
+      </div>
+      <FSection label="Sponsorship" icon="🤝">
+        {SPONSOR_TIERS.map(tier=>(
+          <div key={tier.id} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 0",borderBottom:"1px solid #f0ece4"}}>
+            <div style={{flex:1}}><div style={{fontFamily:"sans-serif",fontWeight:600,fontSize:"12px"}}>{tier.label}</div><div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#bbb"}}>{fmt(tier.price)} · {tier.tag} · max {tier.max}</div></div>
+            <div style={{display:"flex",alignItems:"center",gap:"6px"}}>
+              <div style={{fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,color:"#1a5c2a",minWidth:"46px",textAlign:"right"}}>{fmt(state.sponsors[tier.id]*tier.price)}</div>
+              <Stepper value={state.sponsors[tier.id]} min={0} max={tier.max} onChange={v=>update({sponsors:{...state.sponsors,[tier.id]:v}})} />
+            </div>
+          </div>
+        ))}
+        <div style={{paddingTop:"7px",display:"flex",justifyContent:"space-between",fontFamily:"sans-serif",fontSize:"12px",fontWeight:700}}><span style={{color:"#666"}}>Sponsor Total</span><span style={{color:"#1a5c2a"}}>{fmt(fin.sr)}</span></div>
+      </FSection>
+      <FSection label="Golf & Attendance" icon="⛳">
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:"1px solid #f0ece4"}}>
+          <div><div style={{fontFamily:"sans-serif",fontWeight:600,fontSize:"12px"}}>Paying Foursomes</div><div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#bbb"}}>{fin.pg} paying + {fin.cg} comped = {fin.tg} total</div></div>
+          <div style={{display:"flex",alignItems:"center",gap:"6px"}}><div style={{fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,color:"#1a5c2a"}}>{fmt(fin.gr)}</div><Stepper value={state.payingFoursomes} min={0} max={15} onChange={v=>update({payingFoursomes:v})} /></div>
+        </div>
+        {fin.tg<60&&<div style={{background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:"5px",padding:"5px 8px",margin:"5px 0",fontFamily:"sans-serif",fontSize:"10px",color:"#92400e"}}>⚠ Below 60-player min — $9,900 fee still applies.</div>}
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0"}}>
+          <div><div style={{fontFamily:"sans-serif",fontWeight:600,fontSize:"12px"}}>Dinner-Only Guests</div><div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#bbb"}}>$50/ticket</div></div>
+          <div style={{display:"flex",alignItems:"center",gap:"6px"}}><div style={{fontFamily:"sans-serif",fontSize:"12px",fontWeight:700,color:"#1a5c2a"}}>{fmt(fin.dr)}</div><Stepper value={state.dinnerOnly} min={0} max={100} onChange={v=>update({dinnerOnly:v})} /></div>
+        </div>
+      </FSection>
+      <FSection label="Expenses" icon="📊">
+        {[{l:`Golf (min $9,900)`,v:fin.ge,n:`${fin.tg}×$165`},{l:`Lunch — ${lo.name}`,v:fin.le,n:`${fin.tg}×$${lo.price}`},{l:`Dinner — ${do_.name}`,v:fin.de,n:`${fin.td}×$${do_.price}`},{l:"Service Charge (22%)",v:fin.sc},{l:"Golf/Room Tax (10.3%)",v:fin.gt},{l:"Food/Service Tax (10.3%)",v:fin.ft}].map(({l,v,n})=>(
+          <div key={l} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #f0ece4",fontFamily:"sans-serif",fontSize:"11px"}}>
+            <span style={{color:"#555"}}>{l}{n&&<span style={{color:"#ccc",fontSize:"9px"}}> · {n}</span>}</span><span style={{fontWeight:600,color:"#c0392b"}}>{fmtD(v)}</span>
+          </div>
+        ))}
+        <div style={{padding:"7px 0"}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontFamily:"sans-serif",fontSize:"11px",marginBottom:"3px"}}><span style={{color:"#555"}}>Swag <span style={{color:"#ccc",fontSize:"9px"}}>· ${state.swagPerPerson}/person</span></span><span style={{fontWeight:600,color:"#c0392b"}}>{fmtD(fin.sw)}</span></div>
+          <input type="range" min={0} max={150} step={5} value={state.swagPerPerson} onChange={e=>update({swagPerPerson:Number(e.target.value)})} style={{width:"100%"}} />
+        </div>
+        <div style={{display:"flex",justifyContent:"space-between",paddingTop:"7px",borderTop:"2px solid #1a5c2a",fontFamily:"sans-serif",fontWeight:700,fontSize:"12px"}}><span>Total Expenses</span><span style={{color:"#c0392b"}}>{fmtD(fin.te)}</span></div>
+      </FSection>
+      <div style={{background:fin.net>=0?"#0d3d1f":"#7b1a1a",borderRadius:"9px",padding:"13px 15px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:"7px"}}>
+        <div><div style={{color:"rgba(255,255,255,0.6)",fontFamily:"sans-serif",fontSize:"10px",textTransform:"uppercase",letterSpacing:"1px"}}>Net Ministry Revenue</div><div style={{fontFamily:"sans-serif",fontSize:"11px",color:"rgba(255,255,255,0.35)",marginTop:"1px"}}>Breakeven: {fmt(fin.be)} in sponsors</div></div>
+        <div style={{fontSize:"24px",fontWeight:700,color:fin.net>=0?"#86efac":"#f87171"}}>{fin.net<0?"-":""}{fmt(Math.abs(fin.net))}</div>
+      </div>
+    </div>}
+
+    {/* DEADLINES */}
+    {tab==="deadlines" && <div>
+      <SH title="Key Deadlines" sub="From signed Oki Golf contract · Sep 14, 2026 event" />
+      <div style={{display:"grid",gap:"7px"}}>
+        {DEADLINES.map((d,i)=>{
+          const c={done:["#f0f9f3","#a8d5b3","#2d7a40"],warn:["#fffbeb","#fcd34d","#d97706"],upcoming:["#fff","#e0dbd0","#555"],event:["#0d3d1f","#0d3d1f","#ffd54f"]}[d.status];
+          return <div key={i} style={{background:c[0],border:`1.5px solid ${c[1]}`,borderRadius:"8px",padding:"9px 12px",display:"flex",gap:"9px"}}>
+            <div style={{minWidth:"36px",fontFamily:"sans-serif",fontWeight:700,fontSize:"10px",color:c[2],paddingTop:"2px"}}>{d.date}</div>
+            <div><div style={{fontWeight:700,fontSize:"13px",color:d.status==="event"?"#fff":"#1a1a1a"}}>{d.label}</div><div style={{fontFamily:"sans-serif",fontSize:"11px",color:d.status==="event"?"rgba(255,255,255,0.65)":"#777",marginTop:"2px"}}>{d.note}</div></div>
+          </div>;
+        })}
+      </div>
+    </div>}
+
+    {/* MENU */}
+    {tab==="menu" && <div>
+      <SH title="Menu Selection" sub="Tap to select — updates P&L automatically · Due Aug 14" />
+      <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:"#777",textTransform:"uppercase",letterSpacing:"0.6px",marginBottom:"6px"}}>Lunch</div>
+      <div style={{display:"grid",gap:"6px",marginBottom:"16px"}}>{LUNCH_OPTIONS.map(opt=><MenuCard key={opt.id} opt={opt} selected={state.lunchId===opt.id} onSelect={()=>update({lunchId:opt.id})} />)}</div>
+      <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"11px",color:"#777",textTransform:"uppercase",letterSpacing:"0.6px",marginBottom:"6px"}}>Dinner</div>
+      <div style={{display:"grid",gap:"6px"}}>{DINNER_OPTIONS.map(opt=><MenuCard key={opt.id} opt={opt} selected={state.dinnerId===opt.id} onSelect={()=>update({dinnerId:opt.id})} />)}</div>
+      <div style={{marginTop:"11px",background:"#f0f9f3",border:"1px solid #a8d5b3",borderRadius:"7px",padding:"10px 12px",fontFamily:"sans-serif",fontSize:"12px",color:"#0d3d1f"}}>
+        {lo.name} (${lo.price}) + {do_.name} (${do_.price}) → <strong>{fmt(fin.le+fin.de)}</strong> before taxes at {fin.tg} golfers
+      </div>
+    </div>}
+
+    {/* VENUE */}
+    {tab==="venue" && <div>
+      <SH title="Venue Details & Rules" sub="The Plateau Club · 25625 E Plateau Drive, Sammamish, WA 98074 · 425.868.6063" />
+      {[
+        {icon:"⚖️",l:"Liability Insurance",t:"$1M combined single limit required. The Plateau Club must be named additional insured. Required for all non-profit golf events.",urgent:true},
+        {icon:"🍺",l:"Alcohol Policy",t:"All alcohol must be purchased from and served by Club staff. Donated alcohol allowed for charity events but requires a Special Occasion License filed 45+ days out (~Aug 1) plus an F&B Course Buyout Fee ($600–$1,250). On-course bartender: $250 + tax + gratuity.",urgent:true},
+        {icon:"🧾",l:"Tax Exempt Status",t:"Contract currently shows Tax Exempt = No. WA nonprofits may qualify for a Reseller Permit to purchase goods for resale without paying sales tax — apply via WA Dept of Revenue.",urgent:true},
+        {icon:"👔",l:"Dress Code (strictly enforced)",t:"Collared shirts with sleeves required. Bermuda-length shorts only. No denim of any color or style. No casual fleece sweats. Soft spikes only.",urgent:false},
+        {icon:"📦",l:"Sponsor Materials",t:"Must be dropped off by 1:00 PM on Sep 13, labeled with hole # and business name. Pickup within 24 hours after event. No decorations on walls/ceilings. No confetti or glitter.",urgent:false},
+        {icon:"❌",l:"Cancellation Policy",t:"Cancel 60+ days out: forfeit $2,700.67 deposit. Cancel <60 days out: owe full $13,503.37 contracted minimum.",urgent:false},
+      ].map(r=>(
+        <div key={r.l} style={{background:r.urgent?"#fff0f0":"#fff",border:`1px solid ${r.urgent?"#fecaca":"#e0dbd0"}`,borderRadius:"8px",padding:"10px 12px",marginBottom:"7px",display:"flex",gap:"9px"}}>
+          <span style={{fontSize:"15px",flexShrink:0,marginTop:"1px"}}>{r.icon}</span>
+          <div>
+            <div style={{fontWeight:700,fontSize:"12px",color:r.urgent?"#c0392b":"#1a1a1a",marginBottom:"2px"}}>{r.l}{r.urgent&&<span style={{fontFamily:"sans-serif",fontSize:"9px",background:"#fecaca",color:"#c0392b",borderRadius:"3px",padding:"1px 4px",marginLeft:"4px"}}>ACTION NEEDED</span>}</div>
+            <div style={{fontFamily:"sans-serif",fontSize:"11px",color:"#555",lineHeight:1.5}}>{r.t}</div>
+          </div>
+        </div>
+      ))}
+      <div style={{background:"#fff",border:"1px solid #e0dbd0",borderRadius:"9px",padding:"12px 13px"}}>
+        <div style={{fontFamily:"sans-serif",fontWeight:700,fontSize:"12px",marginBottom:"8px"}}>⛳ Recommended Contest Holes</div>
+        {[{c:"Hole-in-One",h:"3,6,16,13 (all par 3s)"},{c:"Closest to the Pin",h:"3,6,16,13"},{c:"Longest Drive",h:"18,2"},{c:"Cheat for Charity",h:"2,18"},{c:"Best Sponsor Tees",h:"1,10,18,2 (clubhouse); 17 (road)"}].map(({c,h})=>(
+          <div key={c} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #f5f0e8",fontFamily:"sans-serif",fontSize:"12px"}}>
+            <span style={{fontWeight:600,color:"#1a5c2a"}}>{c}</span><span style={{color:"#666"}}>Holes {h}</span>
+          </div>
+        ))}
+      </div>
+    </div>}
+
+    {/* OVERVIEW */}
+    {tab==="overview" && <div>
+      <SH title="Event Overview" sub="Based on signed Oki Golf contract · April 20, 2026" />
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(120px,1fr))",gap:"8px",marginBottom:"12px"}}>
+        {[{v:"60",l:"Player Min"},{v:"$363",l:"Cost/Golfer"},{v:"$13,503",l:"Venue Min"},{v:fmt(Math.abs(fin.net)),l:fin.net>=0?"Projected Net":"Deficit",neg:fin.net<0}].map(s=>(
+          <div key={s.l} style={{background:"#fff",borderRadius:"8px",padding:"11px",border:"1px solid #e0dbd0",textAlign:"center"}}>
+            <div style={{fontSize:"17px",fontWeight:700,color:s.neg?"#c0392b":"#1a5c2a"}}>{s.v}</div>
+            <div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#777",marginTop:"2px"}}>{s.l}</div>
+          </div>
+        ))}
+      </div>
+      {[
+        {l:"Format",v:"Modified Shotgun · 1:00 PM · max 60 players"},
+        {l:"Banquet",v:"Red Alder Room · 6:00–9:00 PM · room fee waived with food minimum"},
+        {l:"Contract",v:"Ryan Farago, PGA · Oki Golf · Signed April 20, 2026"},
+        {l:"Venue GM",v:"Kevin Cohrs · kevinc@plateauclub.com · 425.868.1135"},
+        {l:"F&B Mgr",v:"Anthony Luna · anthonyl@plateauclub.com · 425.836.1080"},
+        {l:"Head Chef",v:"Peter Hannah · peterh@plateauclub.com · 425.836.1081"},
+        {l:"YL Coords",v:"Dusting Robinson (425-543-5253) · Andy Morman (303-815-9278)"},
+      ].map(({l,v})=>(
+        <div key={l} style={{display:"flex",gap:"9px",padding:"7px 0",borderBottom:"1px solid #f0ece4",fontFamily:"sans-serif",fontSize:"12px"}}>
+          <span style={{minWidth:"65px",fontWeight:700,color:"#aaa",fontSize:"10px",paddingTop:"1px",flexShrink:0}}>{l}</span>
+          <span style={{color:"#333"}}>{v}</span>
+        </div>
+      ))}
+    </div>}
+
+    <div style={{marginTop:"22px",borderTop:"1px solid #e0dbd0",paddingTop:"10px",display:"flex",flexWrap:"wrap",gap:"6px",justifyContent:"space-between",alignItems:"center"}}>
+      <div style={{fontFamily:"sans-serif",fontSize:"10px",color:"#ccc"}}>Sammamish Young Life · sammamishyloffice@gmail.com · All changes saved to browser</div>
+      <div style={{display:"flex",gap:"5px"}}>
+        <a href="https://wa477.younglife.team/sammamishyl-golf" target="_blank" rel="noreferrer" style={{fontFamily:"sans-serif",fontSize:"10px",color:"#1a5c2a",border:"1px solid #1a5c2a",borderRadius:"4px",padding:"3px 7px",textDecoration:"none"}}>Registration ↗</a>
+        <a href="https://wa477.younglife.events/golf-sponsorship" target="_blank" rel="noreferrer" style={{fontFamily:"sans-serif",fontSize:"10px",background:"#1a5c2a",color:"#fff",borderRadius:"4px",padding:"3px 7px",textDecoration:"none"}}>Sponsors ↗</a>
+      </div>
+    </div>
+  </div>
+</div>
+```
+
+);
+}
+
+// ── Shared components ──────────────────────────────────────────────────────
+function SH({title,sub}){return <div style={{marginBottom:“13px”}}><h2 style={{margin:“0 0 2px”,fontSize:“18px”,fontWeight:700,color:”#0d3d1f”}}>{title}</h2>{sub&&<p style={{margin:0,fontFamily:“sans-serif”,fontSize:“11px”,color:”#aaa”,fontStyle:“italic”}}>{sub}</p>}</div>;}
+function Pill({bg,color,text}){return <div style={{background:bg,borderRadius:“4px”,padding:“3px 8px”,fontSize:“10px”,color,fontFamily:“sans-serif”}}>{text}</div>;}
+function FSection({label,icon,children}){return <div style={{background:”#fff”,border:“1px solid #e0dbd0”,borderRadius:“9px”,marginBottom:“10px”,overflow:“hidden”}}><div style={{background:”#1a5c2a”,padding:“8px 11px”,display:“flex”,alignItems:“center”,gap:“6px”}}><span style={{fontSize:“13px”}}>{icon}</span><span style={{color:”#fff”,fontFamily:“sans-serif”,fontWeight:700,fontSize:“11px”}}>{label}</span></div><div style={{padding:“2px 11px 9px”}}>{children}</div></div>;}
+function Stepper({value,min,max,onChange}){return <div style={{display:“flex”,alignItems:“center”,gap:“2px”}}><button onClick={()=>onChange(Math.max(min,value-1))} disabled={value<=min} style={{width:“24px”,height:“24px”,borderRadius:“5px”,border:“1.5px solid #a8d5b3”,background:value<=min?”#f5f5f5”:”#f0f9f3”,cursor:value<=min?“default”:“pointer”,fontSize:“13px”,color:”#1a5c2a”,fontWeight:700,display:“flex”,alignItems:“center”,justifyContent:“center”}}>−</button><div style={{minWidth:“22px”,textAlign:“center”,fontFamily:“sans-serif”,fontWeight:700,fontSize:“12px”,color:”#0d3d1f”}}>{value}</div><button onClick={()=>onChange(Math.min(max,value+1))} disabled={value>=max} style={{width:“24px”,height:“24px”,borderRadius:“5px”,border:“1.5px solid #a8d5b3”,background:value>=max?”#f5f5f5”:”#f0f9f3”,cursor:value>=max?“default”:“pointer”,fontSize:“13px”,color:”#1a5c2a”,fontWeight:700,display:“flex”,alignItems:“center”,justifyContent:“center”}}>+</button></div>;}
+function MenuCard({opt,selected,onSelect}){return <button onClick={onSelect} style={{background:selected?”#f0f9f3”:”#fff”,border:`2px solid ${selected?"#1a5c2a":"#e0dbd0"}`,borderRadius:“7px”,padding:“9px 11px”,textAlign:“left”,cursor:“pointer”,width:“100%”,display:“flex”,justifyContent:“space-between”,alignItems:“center”,gap:“6px”}}><div style={{display:“flex”,gap:“8px”,alignItems:“center”}}><div style={{width:“14px”,height:“14px”,borderRadius:“50%”,border:`2px solid ${selected?"#1a5c2a":"#ccc"}`,background:selected?”#1a5c2a”:”#fff”,display:“flex”,alignItems:“center”,justifyContent:“center”,flexShrink:0}}>{selected&&<div style={{width:“5px”,height:“5px”,borderRadius:“50%”,background:”#fff”}} />}</div><div><div style={{fontFamily:“sans-serif”,fontWeight:600,fontSize:“12px”,color:selected?”#0d3d1f”:”#333”}}>{opt.name}</div><div style={{fontFamily:“sans-serif”,fontSize:“10px”,color:”#bbb”,marginTop:“1px”}}>{opt.desc}</div></div></div><div style={{fontFamily:“sans-serif”,fontWeight:700,fontSize:“12px”,color:selected?”#1a5c2a”:”#bbb”,flexShrink:0}}>${opt.price}/pp</div></button>;}
+function TaskRow({item,last,onChange,onDelete}){
+const owner=ownerById(item.owner);
+const cycleOwner=()=>{const ids=[“committee”,“justin”,“golf”,””];onChange({owner:ids[(ids.indexOf(item.owner)+1)%ids.length]});};
+return <div style={{padding:“8px 10px”,borderBottom:last?“none”:“1px solid #f0ece4”,display:“flex”,gap:“7px”,alignItems:“flex-start”,background:item.done?”#fafff9”:”#fff”}}>
+<button onClick={()=>onChange({done:!item.done})} style={{width:“16px”,height:“16px”,borderRadius:“4px”,border:`2px solid ${item.done?"#1a5c2a":"#ccc"}`,background:item.done?”#1a5c2a”:”#fff”,flexShrink:0,cursor:“pointer”,display:“flex”,alignItems:“center”,justifyContent:“center”,marginTop:“2px”}}>
+{item.done&&<span style={{color:”#fff”,fontSize:“9px”,fontWeight:700}}>✓</span>}
+</button>
+<div style={{flex:1,minWidth:0,fontFamily:“sans-serif”,fontSize:“12px”,color:item.done?”#aaa”:”#222”,textDecoration:item.done?“line-through”:“none”,lineHeight:1.45}}>
+{item.custom&&<span style={{color:”#a8d5b3”,fontSize:“10px”,marginRight:“3px”}}>✦</span>}{item.text}
+</div>
+<div style={{display:“flex”,gap:“3px”,alignItems:“center”,flexShrink:0}}>
+<button onClick={cycleOwner} style={{background:owner.bg,border:`1.5px solid ${owner.border}`,borderRadius:“5px”,padding:“2px 6px”,fontFamily:“sans-serif”,fontSize:“9px”,fontWeight:700,color:owner.color,cursor:“pointer”,whiteSpace:“nowrap”}}>
+{owner.id?owner.label:“Assign →”}
+</button>
+{onDelete&&<button onClick={onDelete} style={{background:“none”,border:“none”,color:”#e0c0c0”,fontSize:“13px”,cursor:“pointer”,padding:“0 1px”,lineHeight:1}}>×</button>}
+</div>
+
+  </div>;
+}
+
+// ── Mount ──────────────────────────────────────────────────────────────────
+const root = ReactDOM.createRoot(document.getElementById(“root”));
+root.render(<App />);
+</script>
+
+</body>
+</html>
